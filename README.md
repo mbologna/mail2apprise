@@ -1,6 +1,17 @@
 # mail2apprise
 
 [![CI](https://github.com/mbologna/mail2apprise/actions/workflows/ci.yml/badge.svg)](https://github.com/mbologna/mail2apprise/actions/workflows/ci.yml)
+[![coverage gate](https://img.shields.io/badge/coverage%20gate-%E2%89%A598%25-brightgreen)](pyproject.toml)
+[![release](https://img.shields.io/github/v/release/mbologna/mail2apprise?sort=semver)](https://github.com/mbologna/mail2apprise/releases)
+[![Python](https://img.shields.io/badge/python-%E2%89%A53.10-blue?logo=python&logoColor=white)](pyproject.toml)
+[![uv](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/astral-sh/uv/main/assets/badge/v0.json)](https://github.com/astral-sh/uv)
+[![Ruff](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/astral-sh/ruff/main/assets/badge/v2.json)](https://github.com/astral-sh/ruff)
+[![Checked with mypy](https://www.mypy-lang.org/static/mypy_badge.svg)](https://mypy-lang.org/)
+[![security: bandit](https://img.shields.io/badge/security-bandit-yellow.svg)](https://github.com/PyCQA/bandit)
+[![pre-commit](https://img.shields.io/badge/pre--commit-enabled-brightgreen?logo=pre-commit)](https://github.com/pre-commit/pre-commit)
+[![Renovate](https://img.shields.io/badge/renovate-enabled-brightgreen?logo=renovatebot)](https://docs.renovatebot.com/)
+[![Conventional Commits](https://img.shields.io/badge/Conventional%20Commits-1.0.0-%23FE5196?logo=conventionalcommits&logoColor=white)](https://www.conventionalcommits.org/)
+[![Copier](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/copier-org/copier/master/img/badge/badge-grayscale-inverted-border-orange.json)](https://github.com/mbologna/python-app-template)
 
 A [Postfix](https://www.postfix.org/) pipe transport, and an SMTP sink, that turn local system
 mail (cron output, `unattended-upgrades` reports, smartd warnings) into a push
@@ -113,19 +124,28 @@ A TCP check on the port is a sufficient readiness and liveness probe.
 ## Development
 
 ```sh
-uv run pytest --cov
+uv run pytest --cov               # with the coverage gate from pyproject.toml
 uv run ruff check . && uv run ruff format --check .
-uv run pre-commit run --all-files
+uv run pre-commit install         # the same checks before each commit
+uv run pre-commit run --all-files # the same checks on every file, now
 ```
 
-The skeleton (CI, pre-commit, `pyproject.toml` tooling) comes from
-[python-app-template](https://github.com/mbologna/python-app-template).
+Dependencies resolve only to releases at least 7 days old (`exclude-newer`
+in `pyproject.toml`), and CI installs exactly what `uv.lock` pins.
+To take a CVE fix released less than 7 days ago, add the package to
+`exclude-newer-package` under `[tool.uv]` as `<name> = false` (for example
+`exclude-newer-package = { pytest = false }`), run `uv lock`, and remove
+the entry once the release is a week old.
 
-Development dependencies resolve only releases at least 7 days old
-(`exclude-newer` in `pyproject.toml`). A CVE fix released less than 7 days
-ago needs a temporary override, for example
-`exclude-newer-package = { pytest = false }` under `[tool.uv]`, removed
-once the release is a week old.
+The package supports Python 3.10 and newer (`requires-python` in
+`pyproject.toml`). CI tests on Python 3.15 only, so keep syntax and
+standard library features newer than 3.10 out of the code. Create the
+virtual environment with that Python too (`uv venv --python 3.15`): uv may
+otherwise pick an older one, on which some pre-commit hooks don't install.
+
+The skeleton (CI, lint and test configuration) comes from
+[python-app-template](https://github.com/mbologna/python-app-template);
+Renovate proposes its updates as pull requests.
 
 ## Why not an existing tool
 
@@ -144,9 +164,20 @@ the `apprise` CLI: [#26](https://github.com/mbologna/mail2apprise/issues/26).
 
 ## Versioning
 
-Releases follow SemVer: [auto-release](https://github.com/mbologna/auto-release)
-tags `vX.Y.Z` from the Conventional Commit types (`feat` minor; `fix`,
-`perf`, `revert` patch; a breaking change major) and publishes a GitHub
-Release with the notes, and the tag builds the `serve` image; the script
-itself you download or install from the tag. See the
+Releases are the git tags `vX.Y.Z` and their GitHub Releases, a changelog
+of the commit subjects. They follow SemVer:
+[auto-release](https://github.com/mbologna/auto-release) tags them from the
+Conventional Commit types (`feat` minor; `fix`, `perf`, `revert` patch; a
+breaking change major). A weekly CI run (Monday 06:00 UTC) tags the next
+version when such a commit landed, or a maintenance patch when dependency
+updates are waiting; a `fix(security)` commit releases on the push that
+brings it. Each tag builds and pushes the `serve` image
+`ghcr.io/mbologna/mail2apprise` as `X.Y.Z`, `X.Y` and `latest`, with the
+version in its `org.opencontainers.image.version` label; the script itself
+you download or install from the tag. `version` in `pyproject.toml` is a
+placeholder and stays `0.0.0`. See the
 [versioning standard](https://github.com/mbologna/.github/blob/main/VERSIONING.md).
+
+## Licence
+
+MIT: see [LICENSE](LICENSE).
