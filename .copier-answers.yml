@@ -13,7 +13,8 @@ kind: package
 license: MIT
 main_module: false
 notifications: false
-owned_files: []
+owned_files:
+- ci
 package_name: mail2apprise
 project_name: mail2apprise
 pypi_publish: false
