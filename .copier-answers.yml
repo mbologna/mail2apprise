@@ -1,7 +1,7 @@
 # Copier's record of this project's template answers. Don't edit by hand:
 # `copier update` (or Renovate's copier manager) reads it to apply
 # template changes.
-_commit: v2.0.1
+_commit: v2.1.0
 _src_path: https://github.com/mbologna/python-app-template.git
 author: Michele Bologna
 changelog_releases: true
@@ -16,8 +16,11 @@ notifications: false
 owned_files:
 - ci
 package_name: mail2apprise
+precommit_exclude: ''
 project_name: mail2apprise
 pypi_publish: false
 python_floor: '3.10'
+repo_public: true
 sample_code: false
 script_target: mail2apprise:main
+test_python_floor: false
