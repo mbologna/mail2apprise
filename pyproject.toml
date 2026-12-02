@@ -1,8 +1,9 @@
 [project]
 name = "mail2apprise"
 # A placeholder, never bumped: a release is the git tag vX.Y.Z that
-# auto-release creates, with a GitHub Release of the commit subjects; it
-# builds nothing. Nothing reads this field at run time.
+# auto-release creates, with a GitHub Release of the commit subjects, and
+# the tag build publishes the serve image (.github/workflows/ci.yml,
+# which this project owns). Nothing reads this field at run time.
 version = "0.0.0"
 description = "SMTP sink and Postfix pipe transport that turns a mail into an Apprise notification"
 readme = "README.md"
