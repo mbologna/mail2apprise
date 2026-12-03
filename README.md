@@ -152,15 +152,22 @@ Renovate proposes its updates as pull requests.
 - [mailrise](https://github.com/YoRyan/mailrise) is an SMTP server that sends
   each mail to Apprise. It has had no release since July 2023, and it has one
   main maintainer.
-- The [`apprise` CLI](https://github.com/caronc/apprise) sends a title and a
-  body given on its command line. It can't read an email (the Subject as the
-  title, the text/plain part decoded with its charset), and it exits 1 for
-  every failure, so a mail server can't tell whether to defer or bounce.
+- The [`apprise` CLI](https://github.com/caronc/apprise) up to 2.3.0 sends a
+  title and a body given on its command line. It can't read an email (the
+  Subject as the title, the text/plain part decoded with its charset), and it
+  exits 1 for every failure, so a mail server can't tell whether to defer or
+  bounce. Its next release adds both (`--email-input`,
+  `--exit-codes=sysexits`; [caronc/apprise#1913](https://github.com/caronc/apprise/pull/1913),
+  merged 2026-11-30), which covers the pipe use above. It still treats an
+  unknown config key as a temporary failure, so the mail is deferred for days
+  instead of bounced, and it has no SMTP sink.
+- Nothing upstream replaces `serve`. An optional SMTP listener in the Apprise
+  API is proposed in
+  [caronc/apprise-api#399](https://github.com/caronc/apprise-api/issues/399).
 - [ntfy](https://ntfy.sh/) can publish the emails it receives, but to ntfy
   topics, not to Apprise.
 
-Checked 2026-11-23. A planned upstream pull request would add email input to
-the `apprise` CLI: [#26](https://github.com/mbologna/mail2apprise/issues/26).
+Checked 2026-12-03; tracking: [#26](https://github.com/mbologna/mail2apprise/issues/26).
 
 ## Versioning
 
