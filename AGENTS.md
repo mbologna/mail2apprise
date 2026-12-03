@@ -30,7 +30,8 @@ notification. User-facing docs: `README.md`.
   with `--locked`. `exclude-newer` keeps releases younger than 7 days out.
 - `requires-python` is `>=3.10`, and ruff's `target-version` matches it.
   CI tests on Python 3.15 only: keep syntax and standard library features
-  newer than 3.10 out of the code.
+  newer than 3.10 out of the code. The lock (`[tool.uv] environments`) covers
+  3.11 and later only, since the dev tools have no secure releases for 3.10.
 
 ## Versioning
 

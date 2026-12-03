@@ -38,6 +38,11 @@ required-version = ">=0.12.12"
 # time to be caught and yanked before it lands in uv.lock. For an urgent
 # fix, add `<name> = false` to exclude-newer-package and run `uv lock`.
 exclude-newer = "7 days"
+# The lock covers Python 3.11 and later only (CI tests 3.15). The script has
+# no dependencies and still runs on 3.10, but filelock (through pre-commit and
+# virtualenv) has no fixed release for 3.10: resolving it kept a vulnerable
+# filelock in uv.lock and a Renovate security PR that could never fix it.
+environments = ["python_version >= '3.11'"]
 
 [tool.ruff]
 line-length = 120
