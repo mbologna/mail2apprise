@@ -10,9 +10,12 @@ mail (cron output, `unattended-upgrades` reports, smartd warnings) into a push
 notification through an [Apprise API](https://github.com/caronc/apprise-api)
 server. One Python file, standard library only.
 
-The notification's title is the mail's subject. Its body starts with the
-sender and date, followed by the plain-text part of the mail, truncated to
-2000 characters. Both go out as plain text (`format: text`), so Apprise
+The notification's title is the mail's subject. Its body is the plain-text
+part of the mail, without a first line that only repeats the subject, and
+ends with the sender ("— kwatch yankee"; the address when the mail has no
+display name), 2000 characters at most. A mail that arrives more than 10
+minutes after its `Date` adds when it was sent ("sent 03:00, 25 min late",
+in `MAIL2APPRISE_TZ`, Europe/Rome by default). Both go out as plain text (`format: text`), so Apprise
 escapes them for HTML targets such as Telegram, which would otherwise reject a
 `<root@host>` in a cron subject. If Apprise can't be reached, the script exits 75
 (`EX_TEMPFAIL`). Postfix then defers the mail and retries it later, so
