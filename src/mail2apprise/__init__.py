@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """Postfix pipe transport that turns a mail into an Apprise notification.
 
-Reads one RFC 2822 message on stdin and POSTs its subject, sender, date and
-plain-text body to an Apprise API notify URL, for example in /etc/aliases:
+Reads one RFC 2822 message on stdin and POSTs its subject and plain-text body,
+signed with the sender, to an Apprise API notify URL, for example in
+/etc/aliases:
 
     root: "|/usr/local/sbin/mail2apprise.py http://apprise:8000/notify/system-alerts"
 
@@ -23,8 +24,10 @@ serve_config() for the environment it reads.
 """
 
 import asyncio
+import datetime
 import email
 import email.policy
+import email.utils
 import json
 import os
 import re
@@ -36,6 +39,8 @@ EX_USAGE = 64
 EX_NOUSER = 67
 EX_TEMPFAIL = 75
 MAX_BODY = 2000
+# A mail older than this on arrival says when it was sent.
+LATE_AFTER = datetime.timedelta(minutes=10)
 
 
 def plain_text(msg):
@@ -47,21 +52,53 @@ def plain_text(msg):
     return payload.decode(part.get_content_charset() or "utf-8", errors="replace").strip()
 
 
-def to_notification(raw):
-    """Title and body for Apprise, from the raw message bytes."""
+def _same_line(a, b):
+    return " ".join(a.split()).casefold() == " ".join(b.split()).casefold()
+
+
+def _local(when):
+    """when in MAIL2APPRISE_TZ (default Europe/Rome), else in its own offset."""
+    try:
+        from zoneinfo import ZoneInfo
+
+        return when.astimezone(ZoneInfo(os.environ.get("MAIL2APPRISE_TZ", "Europe/Rome")))
+    except Exception:  # no tz database, or an unknown zone
+        return when
+
+
+def to_notification(raw, now=None):
+    """Title and body for Apprise, from the raw message bytes.
+
+    The title is the subject. The body is the plain-text part without a first
+    line that only repeats the subject (kwatch opens its mails that way), then
+    a last line naming the sender ("— kwatch yankee", the address when there
+    is no display name). No raw From:/Date: header lines: the notification
+    has its own time, and a mail that arrives more than LATE_AFTER after its
+    Date says so on that line ("sent 03:00, 25 min late"). now is for tests.
+    """
     msg = email.message_from_bytes(raw, policy=email.policy.default)
-    header = [f"From: {msg.get('From', '(unknown sender)')}"]
-    if msg.get("Date"):
-        header.append(f"Date: {msg['Date']}")
-    body = "\n".join(header) + "\n\n" + (plain_text(msg) or "(empty body)")
+    title = str(msg.get("Subject", "(no subject)"))
+    text = plain_text(msg)
+    lines = text.splitlines()
+    if lines and _same_line(lines[0], title):
+        text = "\n".join(lines[1:]).strip()
+
+    name, addr = email.utils.parseaddr(str(msg.get("From", "")))
+    sign = f"— {name or addr or '(unknown sender)'}"
+    try:
+        sent = email.utils.parsedate_to_datetime(str(msg["Date"])) if msg.get("Date") else None
+    except (TypeError, ValueError):
+        sent = None
+    if sent is not None and sent.tzinfo is not None:
+        late = (now or datetime.datetime.now(datetime.timezone.utc)) - sent
+        if late > LATE_AFTER:
+            sign += f" · sent {_local(sent):%H:%M}, {int(late.total_seconds() // 60)} min late"
+
+    body = (text or "(empty body)")[: MAX_BODY - len(sign) - 2] + "\n\n" + sign
     # format=text makes Apprise escape the text for HTML targets: Telegram
     # rejects a raw "<root@host>" (cron subjects, From headers) as an unknown
     # tag, and the notification fails.
-    return {
-        "title": str(msg.get("Subject", "(no subject)")),
-        "body": body[:MAX_BODY],
-        "format": "text",
-    }
+    return {"title": title, "body": body, "format": "text"}
 
 
 def post(url, notification, timeout=10):

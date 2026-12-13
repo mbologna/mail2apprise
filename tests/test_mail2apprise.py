@@ -1,4 +1,5 @@
 import asyncio
+import datetime
 import io
 import json
 import smtplib
@@ -36,29 +37,64 @@ plain caf=C3=A9
 """
 
 
+SENT = datetime.datetime(2026, 10, 18, 1, 0, tzinfo=datetime.timezone.utc)
+
+# kwatch's mail: a display name, and a body that opens with the subject.
+KWATCH = """From: kwatch yankee <kwatch-yankee@apprise.cove.dedyn.io>
+Subject: =?utf-8?q?=F0=9F=9F=A0_Cron_job_x_in_y_=28yankee=29_is_failing=3A_exited_with_code_1=2E?=
+Date: Sun, 18 Oct 2026 01:00:00 +0000
+Content-Type: text/plain; charset=utf-8
+
+\U0001f7e0 Cron job x in y (yankee) is failing: exited with code 1.
+Cause not found yet: its configuration is unchanged.
+""".encode()
+
+
 def test_plain_message():
-    n = m.to_notification(PLAIN)
+    n = m.to_notification(PLAIN, now=SENT)
     assert n["title"] == "Cron <root@host> backup"
     assert n["format"] == "text"
-    assert n["body"] == "From: cron@host\nDate: Sun, 18 Oct 2026 03:00:00 +0200\n\nrestic exited 1"
+    assert n["body"] == "restic exited 1\n\n— cron@host"
+
+
+def test_kwatch_mail_loses_the_repeated_subject():
+    n = m.to_notification(KWATCH, now=SENT + datetime.timedelta(minutes=2))
+    assert n["title"] == "\U0001f7e0 Cron job x in y (yankee) is failing: exited with code 1."
+    assert n["body"] == "Cause not found yet: its configuration is unchanged.\n\n— kwatch yankee"
+
+
+def test_late_mail_says_when_it_was_sent(monkeypatch):
+    monkeypatch.setenv("MAIL2APPRISE_TZ", "Europe/Rome")
+    n = m.to_notification(KWATCH, now=SENT + datetime.timedelta(minutes=25))
+    assert n["body"].endswith("— kwatch yankee · sent 03:00, 25 min late")
+
+
+def test_unknown_zone_keeps_the_mail_offset(monkeypatch):
+    monkeypatch.setenv("MAIL2APPRISE_TZ", "Nowhere/Never")
+    n = m.to_notification(KWATCH, now=SENT + datetime.timedelta(hours=1))
+    assert n["body"].endswith("sent 01:00, 60 min late")
+
+
+def test_bad_date_is_ignored():
+    raw = b"From: a@b\nSubject: s\nDate: not a date\n\nbody\n"
+    assert m.to_notification(raw)["body"] == "body\n\n— a@b"
 
 
 def test_multipart_prefers_plain_and_decodes_headers():
     n = m.to_notification(MULTIPART)
     assert n["title"] == "Café alert"
-    assert n["body"].endswith("plain café")
-    assert "Date:" not in n["body"]
+    assert n["body"] == "plain café\n\n— a@b"
 
 
 def test_defaults_and_truncation():
     n = m.to_notification(b"\n" + b"x" * 5000)
     assert n["title"] == "(no subject)"
-    assert n["body"].startswith("From: (unknown sender)\n\n")
+    assert n["body"].endswith("x\n\n— (unknown sender)")
     assert len(n["body"]) == m.MAX_BODY
 
 
 def test_empty_body():
-    assert m.to_notification(b"Subject: s\n\n")["body"].endswith("(empty body)")
+    assert m.to_notification(b"Subject: s\n\n")["body"] == "(empty body)\n\n— (unknown sender)"
 
 
 @pytest.fixture
@@ -224,7 +260,7 @@ def test_serve_dot_unstuffing_and_size_limit(smtp):
     base, received = apprise([200])
     msg = b"Subject: s\r\n\r\n.leading dot\r\n"
     assert send(smtp([base]), ["x@apprise.example"], msg) == 250
-    assert received[0][1]["body"].endswith(".leading dot")
+    assert received[0][1]["body"].startswith(".leading dot\n")
 
 
 def test_serve_protocol_errors(smtp):
