@@ -1,5 +1,6 @@
 import asyncio
 import datetime
+import http.client
 import io
 import json
 import smtplib
@@ -143,10 +144,40 @@ def test_unknown_key_bounces(server, capsys):
     assert "refused" in capsys.readouterr().err
 
 
-def test_server_error_defers(server):
+@pytest.mark.parametrize("code", [500, 502, 503, 504, 408, 424, 425, 429])
+def test_temporary_failure_defers(server, code, capsys):
+    # 424: Apprise-API reached, a notification failed upstream (2026-12-17,
+    # an internet outage at home): the mail waits for the retry.
     url, _, status = server
-    status[0] = 503
+    status[0] = code
     assert m.main([url], io.BytesIO(PLAIN)) == m.EX_TEMPFAIL
+    assert "failed to notify" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("code", [400, 401, 403, 413, 431])
+def test_bad_request_bounces(server, code):
+    url, _, status = server
+    status[0] = code
+    assert m.main([url], io.BytesIO(PLAIN)) == m.EX_DATAERR
+
+
+@pytest.mark.parametrize(
+    ("code", "permanent"),
+    [
+        (400, True),
+        (404, True),
+        (499, True),
+        (408, False),
+        (424, False),
+        (425, False),
+        (429, False),
+        (500, False),
+        (503, False),
+        (304, False),
+    ],
+)
+def test_permanent(code, permanent):
+    assert m.permanent(code) is permanent
 
 
 def test_unreachable_defers(capsys):
@@ -246,6 +277,56 @@ def test_serve_unknown_key_bounces(smtp):
     other, received_other = apprise([200])
     assert send(smtp([base, other]), ["nokey@apprise.example"]) == 550
     assert len(received) == 1 and received_other == []
+
+
+def test_serve_bad_request_bounces(smtp):
+    base, received = apprise([400])
+    other, received_other = apprise([200])
+    assert send(smtp([base, other]), ["email@apprise.example"]) == 554
+    assert len(received) == 1 and received_other == []
+
+
+def test_serve_failed_dependency_fails_over_then_defers(smtp):
+    # 2026-12-17: a 424 during an internet outage bounced as "no such config
+    # key", and kwatch dropped the alert instead of retrying.
+    failed, _ = apprise([424])
+    ok, received = apprise([200])
+    assert send(smtp([failed, ok]), ["system-alerts@apprise.example"]) == 250
+    assert received[0][0] == "/notify/system-alerts"
+    assert send(smtp([failed]), ["system-alerts@apprise.example"]) == 451
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        TimeoutError("timed out"),
+        http.client.RemoteDisconnected("Remote end closed connection without response"),
+        http.client.IncompleteRead(b""),
+    ],
+)
+def test_deliver_defers_a_transport_error(error, capsys):
+    def poster(url, notification):
+        raise error
+
+    assert m.deliver({}, "k", "", ["http://a", "http://b"], poster) == m.DEFERRED
+    assert capsys.readouterr().err.count("failed for /notify/k") == 2
+
+
+@pytest.mark.parametrize(
+    ("results", "reply"),
+    [
+        ([m.DELIVERED], "250 2.0.0 Delivered to Apprise"),
+        ([m.DELIVERED, m.BOUNCED], "250 2.0.0 Delivered to Apprise"),
+        ([m.DELIVERED, m.DEFERRED], "451 4.3.0 Apprise could not deliver the notification, try again later"),
+        ([m.NO_KEY, m.DEFERRED], "451 4.3.0 Apprise could not deliver the notification, try again later"),
+        ([m.NO_KEY], "550 5.1.1 Apprise has no such config key"),
+        ([m.NO_KEY, m.NO_KEY], "550 5.1.1 Apprise has no such config key"),
+        ([m.BOUNCED], "554 5.0.0 Apprise refused the notification"),
+        ([m.NO_KEY, m.BOUNCED], "554 5.0.0 Apprise refused the notification"),
+    ],
+)
+def test_outcome(results, reply):
+    assert m.outcome(results) == reply
 
 
 def test_serve_fails_over_then_defers(smtp):

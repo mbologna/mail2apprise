@@ -10,17 +10,19 @@ signed with the sender, to an Apprise API notify URL, for example in
 An optional --tag TAG before the URL sends Apprise's tag field (an empty TAG
 sends none), so a Postfix pipe can pass a recipient's extension through.
 
-Standard library only. If Apprise can't be reached, or answers with a server
-error, it exits 75 (EX_TEMPFAIL), so Postfix defers the mail and retries it
-later. A client error (404 for a config key that doesn't exist) exits 67
-(EX_NOUSER): retrying can't help, so Postfix bounces the mail at once.
+Standard library only. If Apprise can't be reached, times out, answers with a
+server error or 424 (a notification failed upstream, as when the internet is
+down), or asks to slow down, it exits 75 (EX_TEMPFAIL), so Postfix defers the
+mail and retries it later. Any other client error means the request itself is
+wrong and retrying can't help, so Postfix bounces the mail at once: 404 (a
+config key that doesn't exist) exits 67 (EX_NOUSER), the rest 65 (EX_DATAERR).
 
 `mail2apprise serve` is the same as an SMTP server, for a mail sink that
 other hosts relay to: <key>[+<tag>]@MAIL2APPRISE_DOMAIN goes to
 /notify/<key> with that tag, any other recipient to the catch-all key, each
-Apprise base URL in MAIL2APPRISE_URLS tried in order. A client error answers
-550 (the sender bounces), every URL failing 451 (the sender retries). See
-serve_config() for the environment it reads.
+Apprise base URL in MAIL2APPRISE_URLS tried in order. A permanent refusal
+answers 550 or 554 (the sender bounces), every URL failing otherwise 451 (the
+sender retries). See serve_config() for the environment it reads.
 """
 
 import asyncio
@@ -28,6 +30,7 @@ import datetime
 import email
 import email.policy
 import email.utils
+import http.client
 import json
 import os
 import re
@@ -36,11 +39,26 @@ import urllib.error
 import urllib.request
 
 EX_USAGE = 64
+EX_DATAERR = 65
 EX_NOUSER = 67
 EX_TEMPFAIL = 75
 MAX_BODY = 2000
 # A mail older than this on arrival says when it was sent.
 LATE_AFTER = datetime.timedelta(minutes=10)
+# Client errors that ask for another attempt: 408 request timeout, 424 failed
+# dependency (Apprise-API: a notification failed upstream, or no URL matched
+# the tag), 425 too early, 429 rate limited.
+RETRY_STATUSES = frozenset({408, 424, 425, 429})
+# Every way a POST fails short of an HTTP status: refused, unreachable, timed
+# out, or a connection that closed mid-response.
+TRANSPORT_ERRORS = (urllib.error.URLError, OSError, http.client.HTTPException)
+
+
+def permanent(status):
+    """Whether an Apprise HTTP status means the request itself is wrong (no
+    such config key, a bad payload, no access), so sending it again can't
+    help. Server errors and the RETRY_STATUSES are temporary."""
+    return 400 <= status < 500 and status not in RETRY_STATUSES
 
 
 def plain_text(msg):
@@ -115,7 +133,7 @@ def post(url, notification, timeout=10):
 # ── serve: an SMTP sink ──────────────────────────────────────────────────────
 
 KEY_RE = re.compile(r"^(?P<key>[a-z0-9_-]+)(?:\+(?P<tag>[a-z0-9_-]+))?$")
-DELIVERED, BOUNCED, DEFERRED = "delivered", "bounced", "deferred"
+DELIVERED, NO_KEY, BOUNCED, DEFERRED = "delivered", "no key", "bounced", "deferred"
 
 
 def serve_config(env=None):
@@ -150,8 +168,9 @@ def route(address, config):
 
 def deliver(notification, key, tag, urls, poster=post):
     """Post to /notify/<key> at each base URL in turn: DELIVERED on the first
-    success, BOUNCED on a client error (no other server would know the key
-    better), DEFERRED when every URL fails otherwise."""
+    success; NO_KEY on a 404 and BOUNCED on another permanent() refusal (no
+    other server would know the key better); DEFERRED when every URL fails
+    otherwise."""
     if tag:
         notification = {**notification, "tag": tag}
     for base in urls:
@@ -159,10 +178,11 @@ def deliver(notification, key, tag, urls, poster=post):
             poster(f"{base.rstrip('/')}/notify/{key}", notification)
             return DELIVERED
         except urllib.error.HTTPError as exc:
-            print(f"mail2apprise: {base} refused /notify/{key}: {exc}", file=sys.stderr)
-            if 400 <= exc.code < 500:
-                return BOUNCED
-        except (urllib.error.URLError, OSError) as exc:
+            if permanent(exc.code):
+                print(f"mail2apprise: {base} refused /notify/{key}: {exc}", file=sys.stderr)
+                return NO_KEY if exc.code == 404 else BOUNCED
+            print(f"mail2apprise: {base} failed for /notify/{key}: {exc}", file=sys.stderr)
+        except TRANSPORT_ERRORS as exc:
             print(f"mail2apprise: {base} failed for /notify/{key}: {exc}", file=sys.stderr)
     return DEFERRED
 
@@ -172,10 +192,12 @@ def outcome(results):
     reply: any deferred target defers it all (the delivered ones may repeat
     on the retry), only bounced targets bounce it."""
     if DEFERRED in results:
-        return "451 4.3.0 Apprise unavailable, try again later"
-    if DELIVERED not in results:
+        return "451 4.3.0 Apprise could not deliver the notification, try again later"
+    if DELIVERED in results:
+        return "250 2.0.0 Delivered to Apprise"
+    if set(results) == {NO_KEY}:
         return "550 5.1.1 Apprise has no such config key"
-    return "250 2.0.0 Delivered to Apprise"
+    return "554 5.0.0 Apprise refused the notification"
 
 
 class SMTPSession:
@@ -310,9 +332,12 @@ def main(argv=None, stdin=None):
     try:
         post(argv[0], notification)
     except urllib.error.HTTPError as exc:
+        if not permanent(exc.code):
+            print(f"mail2apprise: failed to notify: {exc}", file=sys.stderr)
+            return EX_TEMPFAIL
         print(f"mail2apprise: Apprise refused the notification: {exc}", file=sys.stderr)
-        return EX_NOUSER if 400 <= exc.code < 500 else EX_TEMPFAIL
-    except (urllib.error.URLError, OSError) as exc:
+        return EX_NOUSER if exc.code == 404 else EX_DATAERR
+    except TRANSPORT_ERRORS as exc:
         print(f"mail2apprise: failed to notify: {exc}", file=sys.stderr)
         return EX_TEMPFAIL
     return 0
