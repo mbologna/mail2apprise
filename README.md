@@ -62,10 +62,14 @@ The argument is the Apprise notify URL, including the config key. An optional
 `--tag TAG` before it sends Apprise's `tag` field, to pick a tagged URL inside
 that config; an empty `TAG` sends none.
 
-If Apprise answers with a client error (a `404` for a config key that doesn't
-exist), the script exits 67 (`EX_NOUSER`) and Postfix bounces the mail at once:
-retrying can't help. Server errors and an unreachable Apprise exit 75 and the
-mail waits in the queue.
+If Apprise answers with a client error that means the request itself is wrong,
+Postfix bounces the mail at once: retrying can't help. A `404` (a config key
+that doesn't exist) exits 67 (`EX_NOUSER`), any other exits 65 (`EX_DATAERR`).
+Everything temporary exits 75 and the mail waits in the queue: an unreachable
+Apprise, a timeout, a server error, `408`, `425`, `429`, and `424`, Apprise-API's
+answer when a notification failed upstream (an internet outage, say). Apprise-API
+answers `424` too when no URL in the config matches the tag; such a mail waits
+until the queue gives up on it.
 
 A Postfix pipe can route by recipient: with a transport for a dedicated domain,
 `<key>+<tag>@notify.example` becomes the key and the tag (`${user}` and
@@ -83,9 +87,10 @@ relay to (Postfix `relayhost`), without Postfix on the sink. It routes like
 the `master.cf` transport above: `<key>[+<tag>]@MAIL2APPRISE_DOMAIN` goes to
 `/notify/<key>` with that tag, a local part in that domain that can't be a
 key is refused at `RCPT` (550), and every other recipient goes to the
-catch-all key. Each Apprise base URL is tried in order. A client error (no
-such config key) answers 550, so the sending host bounces the mail; every
-URL failing answers 451, so it keeps the mail and retries. One reply covers
+catch-all key. Each Apprise base URL is tried in order. A permanent refusal,
+as above, answers 550 (no such config key) or 554, so the sending host
+bounces the mail; every URL failing otherwise answers 451, so it keeps the
+mail and retries. One reply covers
 the whole mail: with several targets, one deferred defers it all, and the
 ones already delivered may arrive twice on the retry.
 
