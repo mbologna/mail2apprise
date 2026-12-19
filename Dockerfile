@@ -1,6 +1,6 @@
 # mail2apprise serve: the SMTP sink, one standard-library file on the
 # official Python image. Nothing to build or install.
-FROM python:3.15.2-slim@sha256:08a4c22c92b79ec821a7ad49768480039ee5b7accac3955228e75366e30abc8e
+FROM python:3.15.3-slim@sha256:b70a7fb3e60ceaf202ec9643be7d05cfddd334840ec58c54cda64242d743e41d
 # The CI pipeline adds org.opencontainers.image.source and .revision, and
 # .version from the release tag (pyproject.toml's version is a placeholder).
 LABEL org.opencontainers.image.title="mail2apprise" \
