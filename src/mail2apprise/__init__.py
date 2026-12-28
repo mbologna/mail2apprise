@@ -215,15 +215,21 @@ class SMTPSession:
         await self.writer.drain()
 
     async def run(self):
-        await self.reply(f"220 {self.config['hostname']} ESMTP mail2apprise")
-        while line := await self.reader.readline():
-            verb, _, arg = line.decode("utf-8", "replace").strip().partition(" ")
-            handler = getattr(self, "smtp_" + verb.upper(), None)
-            if handler is None:
-                await self.reply("502 5.5.2 Command not recognized")
-            elif await handler(arg.strip()) is False:
-                break
-        self.writer.close()
+        try:
+            await self.reply(f"220 {self.config['hostname']} ESMTP mail2apprise")
+            while line := await self.reader.readline():
+                verb, _, arg = line.decode("utf-8", "replace").strip().partition(" ")
+                handler = getattr(self, "smtp_" + verb.upper(), None)
+                if handler is None:
+                    await self.reply("502 5.5.2 Command not recognized")
+                elif await handler(arg.strip()) is False:
+                    break
+        except ConnectionError:
+            # The client went away: a TCP health probe connects and closes at
+            # once, so the greeting meets a reset socket. Nothing to answer.
+            pass
+        finally:
+            self.writer.close()
 
     async def smtp_EHLO(self, arg):
         await self.reply(f"250-{self.config['hostname']}")
