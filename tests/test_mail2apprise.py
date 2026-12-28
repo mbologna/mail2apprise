@@ -4,6 +4,8 @@ import http.client
 import io
 import json
 import smtplib
+import socket
+import struct
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, HTTPServer
@@ -394,6 +396,30 @@ def test_serve_client_gone_during_data(smtp):
     client.close()
     time.sleep(0.2)
     assert received == []
+
+
+def test_serve_quiet_when_the_client_resets():
+    # A TCP health probe (kubelet's tcpSocket, every 10 s) connects and
+    # closes at once: the greeting meets a reset socket. That ends the
+    # session quietly, not as "Unhandled exception in client_connected_cb"
+    # with a traceback (hotel's pods logged one every 20 s, 2026-12-28).
+    async def probe():
+        errors = []
+        asyncio.get_running_loop().set_exception_handler(lambda loop, context: errors.append(context))
+        config = m.serve_config({"MAIL2APPRISE_URLS": "http://127.0.0.1:9", "MAIL2APPRISE_DOMAIN": "apprise.example"})
+        config.update(host="127.0.0.1", port=0)
+        srv = await m.start_server(config)
+        port = srv.sockets[0].getsockname()[1]
+        for _ in range(20):
+            sock = socket.create_connection(("127.0.0.1", port))
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0))
+            sock.close()
+            await asyncio.sleep(0.01)
+        await asyncio.sleep(0.2)
+        srv.close()
+        return errors
+
+    assert asyncio.run(probe()) == []
 
 
 def test_main_serve_reads_the_environment(monkeypatch, capsys):
